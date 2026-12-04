@@ -12,7 +12,7 @@ import time
 
 import adb
 import paths
-from base import BTN_SDCARD
+from base import BTN_SDCARD, TestFailure
 
 # Uploading a package takes a while over USB, so a transfer gets more time
 # than a directory listing.
@@ -60,7 +60,7 @@ def local_package():
     """
     package = paths.dist_package()
     if package is None:
-        raise AssertionError('no package in dist/ to transfer')
+        raise TestFailure('no package in dist/ to transfer')
     return package
 
 
@@ -144,8 +144,8 @@ def wait_for_download(path, size, timeout=TRANSFER_TIMEOUT_MS):
         if os.path.exists(path) and os.path.getsize(path) == size:
             return
         time.sleep(0.2)
-    raise AssertionError('the downloaded file %r did not reach its size within %dms'
-                         % (path, timeout))
+    raise TestFailure('the downloaded file %r did not reach its size within %dms'
+                      % (path, timeout))
 
 
 def check_pull_target(name):
@@ -175,7 +175,7 @@ def check_pull_target(name):
         # The download of an earlier run of this suite.
         return
 
-    raise AssertionError(
+    raise TestFailure(
         'the download directory already holds a different file named %r '
         '(size %d, expected %d). Move it aside and run the suite again, so '
         'the pull does not overwrite it.' % (name, target_size, source_size))
@@ -208,7 +208,7 @@ def expect_fast_transfer(row, what):
     """
     speed = row.get('speed', 0)
     if speed < MIN_TRANSFER_SPEED:
-        raise AssertionError(
+        raise TestFailure(
             'the %s was too slow: %s (%s in %.1fs), the limit is %s'
             % (what, format_speed(speed),
                format_speed(row.get('bytes', 0)) + ' moved',

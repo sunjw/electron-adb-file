@@ -8,6 +8,7 @@ clicked, the real adb calls run, and the real file list is rendered.
 Only `playwright` is required; there is no pytest dependency.
 """
 
+import json
 import os
 import re
 import signal
@@ -88,6 +89,11 @@ BTN_HIDDEN = '#aBtnHiddenFile'
 # a failure instead of a run that never ends.
 READY_TIMEOUT_MS = 20000
 ACTION_TIMEOUT_MS = 10000
+
+# The app opens the device dialog half a second after it starts.  This is
+# how long the suite is willing to wait for that, before it gives up and
+# opens the dialog by hand instead.
+STARTUP_DIALOG_TIMEOUT_MS = 2000
 
 
 class TestFailure(AssertionError):
@@ -281,8 +287,21 @@ class ElectronApp:
     def errors_since(self, mark):
         return self.errors[mark:]
 
+    def reset_allowed_errors(self):
+        """Accept no renderer errors for the current case.
+
+        The runner calls this before every case, so a case that allows
+        some errors does not leak that allowance into the next one.
+        """
+        self.expected_errors = []
+
     def allow_errors(self, *needles):
-        """Accept renderer errors matching `needles` for the current case."""
+        """Accept renderer errors matching `needles` for the current case.
+
+        Only the errors that contain one of the needles are let through;
+        everything else is still reported.  The allowance is cleared
+        again before the next case, see `reset_allowed_errors`.
+        """
         self.expected_errors = list(needles)
 
     def note(self, message):
@@ -357,6 +376,20 @@ class ElectronApp:
                  return !!modal && modal.classList.contains('show');
              }""",
             timeout=timeout, what='the device dialog to open')
+
+    def wait_for_dialog_open_quietly(self, timeout=READY_TIMEOUT_MS):
+        """Wait for the dialog to open, but give up instead of failing.
+
+        Returns True when the dialog showed up, False when the timeout
+        ran out.  Used where the app may or may not open the dialog by
+        itself, see `open_device_dialog`.
+        """
+        deadline = time.time() + timeout / 1000.0
+        while time.time() < deadline:
+            if self.dialog_open():
+                return True
+            self.page.wait_for_timeout(50)
+        return False
 
     def require_device(self):
         """The identifier of a phone the app can work with.
@@ -732,8 +765,22 @@ class ElectronApp:
         The app opens the dialog on start-up, but closes it again once a
         device is chosen, so the device link in the path bar is used to
         bring it back.
+
+        On start-up the app shows the dialog through a timer, and that
+        timer fires whether or not a device was chosen in the meantime.
+        Reopening the dialog by hand while the timer is still pending
+        means the timer fires later and puts the dialog back, with its
+        backdrop, over whatever the test does next.  So when the dialog
+        is not open, the app is given the chance to open it by itself
+        first, and the path bar is only used once that chance is over.
         """
         if self.dialog_open():
+            self.wait_for_device_list(timeout=timeout)
+            return
+
+        # The app opens the dialog on its own shortly after it starts.
+        # Waiting for that is both simpler and safer than clicking.
+        if self.wait_for_dialog_open_quietly(timeout=STARTUP_DIALOG_TIMEOUT_MS):
             self.wait_for_device_list(timeout=timeout)
             return
 
@@ -830,13 +877,18 @@ class Runner:
             for suite in self.suites:
                 if aborted:
                     break
+                # A suite whose cases are all filtered out is left out
+                # entirely, so that a filtered run does not show empty
+                # headers that look like a suite that ran nothing.
+                cases = [(title, fn) for title, fn in suite.cases
+                         if not self.only or self.only in title or self.only in suite.name]
+                if not cases:
+                    continue
                 emit('\n%s== %s ==%s' % (self.YELLOW, suite.name, self.RESET))
-                for title, fn in suite.cases:
-                    if self.only and self.only not in title and self.only not in suite.name:
-                        continue
+                for title, fn in cases:
                     # Every case starts without renderer errors left over.
                     mark = app.error_mark()
-                    app.allow_errors()
+                    app.reset_allowed_errors()
                     app.notes = []
                     started = time.time()
                     try:
@@ -916,7 +968,6 @@ class Runner:
 
     def _write_artifacts(self, log_lines, results, passed, failed):
         """Persist the run under test/output/ for later inspection."""
-        import json
         try:
             directory = paths.reset_output_dir()
             plain = '\n'.join(_strip_ansi(line) for line in log_lines)
