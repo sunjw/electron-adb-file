@@ -1,13 +1,11 @@
-# electron-adb-file 26.10.13 Release Notes
+# electron-adb-file 26.11.17 Release Notes
 
-## Changes in electron-adb-file 26.10.13
+## Changes in electron-adb-file 26.11.17
 - **New feature:**
-  - Directory list refreshes automatically after a push finishes.
+  - Right click to copy a file or directory name.
+  - Updated the dialog UI and the find and search box styles.
 - **Fixes & tweaks:**
-  - Smoother transfer speed display during file pulls.
+  - Device operations now run in the background.
+  - Fixed the check icon overlapping the Transfer button text.
 - **Dependency Updates:**
-  - Upgraded **Electron to 44.4.3**.
   - Updated various npm packages for improved stability and security.
-
----
-*Full Changelog since 26.9.11: [db23fca...f1f6573]*
